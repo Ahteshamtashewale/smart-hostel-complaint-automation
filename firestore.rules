@@ -1,0 +1,625 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Primitives
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'ahteshamtashewale@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStaff() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'STAFF';
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'studentId',
+          'hostelBlock', 'roomNumber', 'department', 'phone',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['STUDENT', 'STAFF', 'ADMIN'] &&
+        isOptionalString(data, 'studentId', 40) &&
+        isOptionalString(data, 'hostelBlock', 60) &&
+        isOptionalString(data, 'roomNumber', 30) &&
+        isOptionalString(data, 'department', 80) &&
+        isOptionalString(data, 'phone', 30) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isOptionalString(data, 'grantedBy', 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaffDirectoryEntry(data) {
+      return data.keys().hasAll(['id', 'name', 'department', 'specialty', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'name', 'department', 'specialty', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isOptionalString(data, 'uid', 128) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 80 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'department', 'defaultSlaHours', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'department', 'defaultSlaHours', 'description', 'active', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.defaultSlaHours is number && data.defaultSlaHours >= 1 && data.defaultSlaHours <= 168 &&
+        isOptionalString(data, 'description', 300) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHostelBlock(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'wardenName', 'totalFloors', 'totalRooms', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'code', 'wardenName', 'totalFloors', 'totalRooms', 'active', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 20 &&
+        data.wardenName is string && data.wardenName.size() >= 1 && data.wardenName.size() <= 100 &&
+        data.totalFloors is number && data.totalFloors >= 1 && data.totalFloors <= 50 &&
+        data.totalRooms is number && data.totalRooms >= 1 && data.totalRooms <= 1000 &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'complaintNumber', 'studentUid', 'studentName', 'studentId',
+          'hostelBlock', 'roomNumber', 'title', 'description',
+          'category', 'priority', 'status', 'slaHours', 'slaDeadlineMs',
+          'isOverdue', 'isRecurring', 'reopenCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'complaintNumber', 'studentUid', 'studentName', 'studentId',
+          'hostelBlock', 'roomNumber', 'title', 'description',
+          'category', 'aiCategory', 'aiReason', 'recommendedDepartment', 'suggestedAction',
+          'priority', 'status', 'assignedStaffId', 'assignedStaffUid',
+          'assignedStaffName', 'assignedDepartment', 'attachmentUrl',
+          'resolutionProofUrl', 'resolutionNotes', 'slaHours', 'slaDeadlineMs',
+          'resolvedAtMs', 'closedAtMs', 'isOverdue', 'isRecurring', 'reopenCount',
+          'rating', 'ratingFeedback', 'createdAt', 'updatedAt'
+        ]) &&
+        data.complaintNumber is string && data.complaintNumber.size() >= 10 && data.complaintNumber.size() <= 30 &&
+        data.complaintNumber.matches('^HST-[0-9]{4}-[0-9]{5}$') &&
+        isValidId(data.studentUid) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 40 &&
+        data.hostelBlock is string && data.hostelBlock.size() >= 1 && data.hostelBlock.size() <= 60 &&
+        data.roomNumber is string && data.roomNumber.size() >= 1 && data.roomNumber.size() <= 30 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 2000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        isOptionalString(data, 'aiCategory', 80) &&
+        isOptionalString(data, 'aiReason', 600) &&
+        isOptionalString(data, 'recommendedDepartment', 100) &&
+        isOptionalString(data, 'suggestedAction', 600) &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+        data.status in ['SUBMITTED', 'AI_ANALYZING', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'STUDENT_CONFIRMATION', 'CLOSED', 'REOPENED'] &&
+        isOptionalString(data, 'assignedStaffId', 128) &&
+        isOptionalString(data, 'assignedStaffUid', 128) &&
+        isOptionalString(data, 'assignedStaffName', 120) &&
+        isOptionalString(data, 'assignedDepartment', 100) &&
+        isOptionalString(data, 'attachmentUrl', 500) &&
+        isOptionalString(data, 'resolutionProofUrl', 500) &&
+        isOptionalString(data, 'resolutionNotes', 1000) &&
+        data.slaHours is number && data.slaHours >= 1 && data.slaHours <= 168 &&
+        data.slaDeadlineMs is number && data.slaDeadlineMs > 0 &&
+        isOptionalNumber(data, 'resolvedAtMs', 0, 9999999999999) &&
+        isOptionalNumber(data, 'closedAtMs', 0, 9999999999999) &&
+        data.isOverdue is bool &&
+        data.isRecurring is bool &&
+        data.reopenCount is number && data.reopenCount >= 0 && data.reopenCount <= 20 &&
+        isOptionalNumber(data, 'rating', 1, 5) &&
+        isOptionalString(data, 'ratingFeedback', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, complaintId) {
+      return data.keys().hasAll(['complaintId', 'authorUid', 'authorName', 'authorRole', 'message', 'createdAt']) &&
+        data.keys().hasOnly(['complaintId', 'authorUid', 'authorName', 'authorRole', 'message', 'createdAt']) &&
+        data.complaintId == complaintId &&
+        isValidId(data.authorUid) &&
+        data.authorUid == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['STUDENT', 'STAFF', 'ADMIN'] &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1200 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidHistory(data, complaintId) {
+      return data.keys().hasAll(['complaintId', 'actorUid', 'actorName', 'actorRole', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['complaintId', 'actorUid', 'actorName', 'actorRole', 'action', 'fromStatus', 'toStatus', 'note', 'createdAt']) &&
+        data.complaintId == complaintId &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole in ['STUDENT', 'STAFF', 'ADMIN', 'SYSTEM'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 140 &&
+        isOptionalString(data, 'fromStatus', 40) &&
+        isOptionalString(data, 'toStatus', 40) &&
+        isOptionalString(data, 'note', 500) &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'complaintId', 'complaintNumber', 'title', 'message', 'channel', 'severity', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['recipientUid', 'complaintId', 'complaintNumber', 'title', 'message', 'channel', 'severity', 'read', 'createdAt']) &&
+        isValidId(data.recipientUid) &&
+        isValidId(data.complaintId) &&
+        data.complaintNumber is string && data.complaintNumber.size() >= 1 && data.complaintNumber.size() <= 30 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        data.channel in ['IN_APP', 'TELEGRAM', 'EMAIL'] &&
+        data.severity in ['INFO', 'SUCCESS', 'WARNING', 'CRITICAL'] &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAutomationLog(data) {
+      return data.keys().hasAll(['complaintId', 'complaintNumber', 'workflowName', 'triggerEvent', 'status', 'summary', 'executedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['complaintId', 'complaintNumber', 'workflowName', 'triggerEvent', 'status', 'summary', 'executedByUid', 'createdAt']) &&
+        isValidId(data.complaintId) &&
+        data.complaintNumber is string && data.complaintNumber.size() >= 1 && data.complaintNumber.size() <= 30 &&
+        data.workflowName is string && data.workflowName.size() >= 1 && data.workflowName.size() <= 120 &&
+        data.triggerEvent is string && data.triggerEvent.size() >= 1 && data.triggerEvent.size() <= 80 &&
+        data.status in ['SUCCESS', 'PARTIAL', 'FAILED'] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600 &&
+        isValidId(data.executedByUid) &&
+        data.executedByUid == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['seq', 'updatedAt']) &&
+        data.keys().hasOnly(['seq', 'updatedAt']) &&
+        data.seq is number && data.seq >= 1 && data.seq <= 999999 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['seeded', 'seededBy', 'createdAt', 'updatedAt']) &&
+        data.seeded is bool &&
+        isValidId(data.seededBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Users (PII Isolated: Owner or Admin Only)
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && (incoming().role == 'STUDENT' || (incoming().role == 'ADMIN' && isBootstrappedAdmin()))) ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studentId', 'hostelBlock', 'roomNumber', 'phone', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Admins Registry
+    // ---------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidAdminMarker(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Staff Directory (Non-PII Maintenance Roster)
+    // ---------------------------------------------------------
+    match /staff_directory/{staffId} {
+      allow get: if isValidId(staffId) && isVerified();
+      allow list: if isVerified() && (resource.data.active == true || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(staffId) &&
+        isValidStaffDirectoryEntry(incoming()) &&
+        incoming().id == staffId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(staffId) &&
+        isValidStaffDirectoryEntry(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if isValidId(staffId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Categories & Hostel Blocks (Reference Configuration)
+    // ---------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isVerified();
+      allow list: if isVerified() && (resource.data.active == true || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().id == categoryId &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin();
+
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /hostel_blocks/{blockId} {
+      allow get: if isValidId(blockId) && isVerified();
+      allow list: if isVerified() && (resource.data.active == true || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(blockId) &&
+        isValidHostelBlock(incoming()) &&
+        incoming().id == blockId &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(blockId) &&
+        isValidHostelBlock(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin();
+
+      allow delete: if isValidId(blockId) && isAdmin();
+    }
+
+    function isAssignedToComplaint(data) {
+      return 'assignedStaffUid' in data && data.assignedStaffUid == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------
+    // Complaints (Core Lifecycle Entity + Master Gate Parent)
+    // ---------------------------------------------------------
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && isVerified() && (
+        resource.data.studentUid == request.auth.uid ||
+        isAssignedToComplaint(resource.data) ||
+        isAdmin() ||
+        isStaff()
+      );
+
+      allow list: if isVerified() && (
+        resource.data.studentUid == request.auth.uid ||
+        isAssignedToComplaint(resource.data) ||
+        isAdmin() ||
+        isStaff()
+      );
+
+      allow create: if isVerified() &&
+        isValidId(complaintId) &&
+        isValidComplaint(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().studentUid == request.auth.uid && incoming().status in ['SUBMITTED', 'AI_ANALYZING', 'ASSIGNED']) ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(complaintId) &&
+        isValidComplaint(incoming()) &&
+        incoming().complaintNumber == existing().complaintNumber &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status != 'CLOSED' &&
+            (
+              // Action 1: Student confirms resolution, closes, and rates
+              (
+                existing().studentUid == request.auth.uid &&
+                existing().status in ['RESOLVED', 'STUDENT_CONFIRMATION'] &&
+                incoming().status == 'CLOSED' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closedAtMs', 'rating', 'ratingFeedback', 'updatedAt'])
+              ) ||
+              // Action 2: Student reopens an unresolved complaint
+              (
+                existing().studentUid == request.auth.uid &&
+                existing().status in ['RESOLVED', 'STUDENT_CONFIRMATION'] &&
+                incoming().status == 'REOPENED' &&
+                incoming().reopenCount == existing().reopenCount + 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reopenCount', 'updatedAt'])
+              ) ||
+              // Action 3: Assigned staff or maintenance staff updates progress & resolution proof
+              (
+                (isAssignedToComplaint(existing()) || isStaff()) &&
+                incoming().status in ['IN_PROGRESS', 'RESOLVED', 'STUDENT_CONFIRMATION'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNotes', 'resolutionProofUrl', 'resolvedAtMs', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(complaintId) && isAdmin();
+
+      // Subcollection: Comments (Master Gate on Parent Complaint)
+      match /comments/{commentId} {
+        allow get: if isValidId(complaintId) && isValidId(commentId) && isVerified() &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow list: if isValidId(complaintId) && isVerified() &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow create: if isVerified() &&
+          isValidId(complaintId) &&
+          isValidId(commentId) &&
+          isValidComment(incoming(), complaintId) &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(complaintId) && isValidId(commentId) && isAdmin();
+      }
+
+      // Subcollection: History / Timeline (Immutable Audit Trail, Master Gate)
+      match /history/{historyId} {
+        allow get: if isValidId(complaintId) && isValidId(historyId) && isVerified() &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow list: if isValidId(complaintId) && isVerified() &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow create: if isVerified() &&
+          isValidId(complaintId) &&
+          isValidId(historyId) &&
+          isValidHistory(incoming(), complaintId) &&
+          exists(/databases/$(database)/documents/complaints/$(complaintId)) &&
+          (
+            get(/databases/$(database)/documents/complaints/$(complaintId)).data.studentUid == request.auth.uid ||
+            isAssignedToComplaint(get(/databases/$(database)/documents/complaints/$(complaintId)).data) ||
+            isAdmin() ||
+            isStaff()
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(complaintId) && isValidId(historyId) && isAdmin();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Notifications (Scoped Strictly to Recipient or Admin)
+    // ---------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerified() &&
+        (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerified() &&
+        (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/complaints/$(incoming().complaintId)) &&
+        (
+          incoming().recipientUid == request.auth.uid ||
+          isAdmin() ||
+          isStaff()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().complaintId == existing().complaintId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().recipientUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+
+      allow delete: if isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Automation Logs (n8n & AI Workflow Execution Audit)
+    // ---------------------------------------------------------
+    match /automation_logs/{logId} {
+      allow get: if isValidId(logId) && isVerified() && (resource.data.executedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.executedByUid == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidAutomationLog(incoming()) &&
+        exists(/databases/$(database)/documents/complaints/$(incoming().complaintId));
+
+      allow update: if false;
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Sequential Counters (HST-YYYY-NNNNN)
+    // ---------------------------------------------------------
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isVerified();
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(counterId) &&
+        counterId == 'complaint_seq' &&
+        isValidCounter(incoming()) &&
+        (incoming().seq == 1 || isAdmin());
+
+      allow update: if isVerified() &&
+        isValidId(counterId) &&
+        counterId == 'complaint_seq' &&
+        isValidCounter(incoming()) &&
+        (incoming().seq == existing().seq + 1 || isAdmin());
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // System Initialization Metadata
+    // ---------------------------------------------------------
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isVerified();
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(docId) &&
+        isValidSeedMeta(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(docId) &&
+        isValidSeedMeta(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,280 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account and hostel profile with PII restricted to owner and admins",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["STUDENT", "STAFF", "ADMIN"] },
+        "studentId": { "type": "string", "maxLength": 40 },
+        "hostelBlock": { "type": "string", "maxLength": 60 },
+        "roomNumber": { "type": "string", "maxLength": 30 },
+        "department": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin role registry keyed by Firebase UID",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Non-PII maintenance staff directory for automated routing and assignment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "specialty": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "department", "specialty", "active", "createdAt", "updatedAt"]
+    },
+    "ComplaintCategory": {
+      "title": "ComplaintCategory",
+      "description": "Configurable hostel complaint category and responsible department mapping",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "defaultSlaHours": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "department", "defaultSlaHours", "active", "createdAt"]
+    },
+    "HostelBlock": {
+      "title": "HostelBlock",
+      "description": "Hostel residential block metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "wardenName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "totalFloors": { "type": "number" },
+        "totalRooms": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "wardenName", "totalFloors", "totalRooms", "active", "createdAt"]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Hostel maintenance complaint with AI classification, SLA deadline, assignment, and lifecycle state",
+      "type": "object",
+      "properties": {
+        "complaintNumber": { "type": "string", "minLength": 10, "maxLength": 30, "pattern": "^HST-[0-9]{4}-[0-9]{5}$" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "hostelBlock": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "roomNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "aiCategory": { "type": "string", "maxLength": 80 },
+        "aiReason": { "type": "string", "maxLength": 600 },
+        "recommendedDepartment": { "type": "string", "maxLength": 100 },
+        "suggestedAction": { "type": "string", "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+        "status": {
+          "type": "string",
+          "enum": ["SUBMITTED", "AI_ANALYZING", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "STUDENT_CONFIRMATION", "CLOSED", "REOPENED"]
+        },
+        "assignedStaffId": { "type": "string", "maxLength": 128 },
+        "assignedStaffUid": { "type": "string", "maxLength": 128 },
+        "assignedStaffName": { "type": "string", "maxLength": 120 },
+        "assignedDepartment": { "type": "string", "maxLength": 100 },
+        "attachmentUrl": { "type": "string", "maxLength": 500 },
+        "resolutionProofUrl": { "type": "string", "maxLength": 500 },
+        "resolutionNotes": { "type": "string", "maxLength": 1000 },
+        "slaHours": { "type": "number" },
+        "slaDeadlineMs": { "type": "number" },
+        "resolvedAtMs": { "type": "number" },
+        "closedAtMs": { "type": "number" },
+        "isOverdue": { "type": "boolean" },
+        "isRecurring": { "type": "boolean" },
+        "reopenCount": { "type": "number" },
+        "rating": { "type": "number" },
+        "ratingFeedback": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "complaintNumber",
+        "studentUid",
+        "studentName",
+        "studentId",
+        "hostelBlock",
+        "roomNumber",
+        "title",
+        "description",
+        "category",
+        "priority",
+        "status",
+        "slaHours",
+        "slaDeadlineMs",
+        "isOverdue",
+        "isRecurring",
+        "reopenCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplaintComment": {
+      "title": "ComplaintComment",
+      "description": "Discussion comment attached to a specific complaint",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["STUDENT", "STAFF", "ADMIN"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "authorUid", "authorName", "authorRole", "message", "createdAt"]
+    },
+    "ComplaintHistory": {
+      "title": "ComplaintHistory",
+      "description": "Immutable timeline audit entry for complaint lifecycle events",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["STUDENT", "STAFF", "ADMIN", "SYSTEM"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "fromStatus": { "type": "string", "maxLength": 40 },
+        "toStatus": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "actorUid", "actorName", "actorRole", "action", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app, Telegram, and Email notification record for a recipient",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "channel": { "type": "string", "enum": ["IN_APP", "TELEGRAM", "EMAIL"] },
+        "severity": { "type": "string", "enum": ["INFO", "SUCCESS", "WARNING", "CRITICAL"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "complaintId", "complaintNumber", "title", "message", "channel", "severity", "read", "createdAt"]
+    },
+    "AutomationLog": {
+      "title": "AutomationLog",
+      "description": "Execution trace of the Hostel Complaint Automation workflow",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintNumber": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "workflowName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "triggerEvent": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["SUCCESS", "PARTIAL", "FAILED"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "executedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "complaintNumber", "workflowName", "triggerEvent", "status", "summary", "executedByUid", "createdAt"]
+    },
+    "SystemCounter": {
+      "title": "SystemCounter",
+      "description": "Sequential counter for generating unique HST-YYYY-NNNNN complaint IDs",
+      "type": "object",
+      "properties": {
+        "seq": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seq", "updatedAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "One-time demo seed guard sentinel document",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "seededBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "seededBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing PII (email, phone); readable only by owner or admins"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role registry readable by owner/admins and writable only by admins"
+    },
+    "/staff_directory/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Non-PII staff roster for complaint assignment and routing"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ComplaintCategory" },
+      "description": "Hostel complaint categories managed by admins"
+    },
+    "/hostel_blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/HostelBlock" },
+      "description": "Hostel residential blocks managed by admins"
+    },
+    "/complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Hostel complaints tracked through AI classification, SLA monitoring, and resolution"
+    },
+    "/complaints/{complaintId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ComplaintComment" },
+      "description": "Comments belonging to a parent complaint"
+    },
+    "/complaints/{complaintId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/ComplaintHistory" },
+      "description": "Immutable timeline audit trail for a parent complaint"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user notifications restricted to recipientUid or admins"
+    },
+    "/automation_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AutomationLog" },
+      "description": "n8n / AI automation workflow execution audit log"
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SystemCounter" },
+      "description": "Sequential counter for unique complaint numbering"
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "System initialization metadata"
+    }
+  }
+}

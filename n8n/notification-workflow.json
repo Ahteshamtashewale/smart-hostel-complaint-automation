@@ -1,0 +1,74 @@
+{
+  "name": "Hostel Notification Dispatcher (Telegram + Email)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hostel-notify",
+        "options": {}
+      },
+      "id": "notif-webhook",
+      "name": "Notification Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.priority }}",
+              "operation": "regex",
+              "value2": "^(HIGH|CRITICAL)$"
+            }
+          ]
+        }
+      },
+      "id": "notif-if-priority",
+      "name": "Is High or Critical?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ ($json.body.priority === 'CRITICAL' ? 'CRITICAL HOSTEL COMPLAINT' : 'HIGH PRIORITY COMPLAINT') + '\\n\\nComplaint ID: ' + $json.body.complaintNumber + '\\nCategory: ' + $json.body.category + '\\nIssue: ' + $json.body.title + '\\nBlock: ' + $json.body.hostelBlock + '\\nRoom: ' + $json.body.roomNumber + '\\nPriority: ' + $json.body.priority + '\\nAssigned: ' + ($json.body.assignedStaffName || 'Warden Escalation') + '\\nSLA: ' + $json.body.slaHours + ' Hours' }}"
+      },
+      "id": "notif-telegram",
+      "name": "Send Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'hostel-desk@campus.edu' }}",
+        "toEmail": "={{ $json.body.studentEmail || $env.SMTP_USER }}",
+        "subject": "={{ '[' + $json.body.complaintNumber + '] Complaint Status Update' }}",
+        "text": "={{ 'Your complaint ' + $json.body.complaintNumber + ' (' + $json.body.title + ') has been classified as ' + $json.body.category + ' (' + $json.body.priority + ') and assigned to ' + ($json.body.assignedStaffName || 'Warden Desk') + '. Target SLA: ' + $json.body.slaHours + ' hours.' }}"
+      },
+      "id": "notif-email",
+      "name": "Send Email Update",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [720, 400]
+    }
+  ],
+  "connections": {
+    "Notification Webhook": {
+      "main": [
+        [
+          { "node": "Is High or Critical?", "type": "main", "index": 0 },
+          { "node": "Send Email Update", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Is High or Critical?": {
+      "main": [[{ "node": "Send Telegram Alert", "type": "main", "index": 0 }], []]
+    }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

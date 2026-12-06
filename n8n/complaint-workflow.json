@@ -1,0 +1,149 @@
+{
+  "name": "Hostel Complaint Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hostel-complaint",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook",
+      "name": "Complaint Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nif (!body.title || !body.description || !body.hostelBlock || !body.roomNumber) {\n  throw new Error('Validation failed: title, description, hostelBlock, and roomNumber are required.');\n}\nreturn [{ json: {\n  studentId: body.studentId || 'UNKNOWN',\n  studentName: body.studentName || 'Hostel Resident',\n  studentEmail: body.studentEmail || '',\n  hostelBlock: String(body.hostelBlock).trim(),\n  roomNumber: String(body.roomNumber).trim(),\n  title: String(body.title).trim(),\n  description: String(body.description).trim(),\n  preferredCategory: body.category || ''\n}}];"
+      },
+      "id": "node-validate",
+      "name": "Validate Complaint",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO complaints (student_id, title, description, hostel_block, room_number, status, sla_deadline)\nVALUES ((SELECT id FROM students WHERE student_roll_no = $1 LIMIT 1), $2, $3, $4, $5, 'AI_ANALYZING', NOW() + INTERVAL '24 hours')\nRETURNING id, complaint_number, created_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.studentId, $json.title, $json.description, $json.hostelBlock, $json.roomNumber] }}"
+        }
+      },
+      "id": "node-pg-insert",
+      "name": "Store Complaint & Generate ID",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [660, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-hostel",
+          "name": "Hostel PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.APP_URL || 'http://app:3000' }}/api/ai/classify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: $('Validate Complaint').first().json.title, description: $('Validate Complaint').first().json.description, preferredCategory: $('Validate Complaint').first().json.preferredCategory }) }}"
+      },
+      "id": "node-ai-classify",
+      "name": "AI Classification (Gemini)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ai = $input.first().json;\nconst slaMap = { LOW: 48, MEDIUM: 24, HIGH: 12, CRITICAL: 2 };\nconst priority = slaMap[ai.priority] ? ai.priority : 'MEDIUM';\nconst slaHours = slaMap[priority];\nconst createdAt = new Date($('Store Complaint & Generate ID').first().json.created_at || Date.now());\nconst slaDeadline = new Date(createdAt.getTime() + slaHours * 3600 * 1000).toISOString();\nreturn [{ json: {\n  complaintId: $('Store Complaint & Generate ID').first().json.id,\n  complaintNumber: $('Store Complaint & Generate ID').first().json.complaint_number,\n  category: ai.category || 'Other',\n  priority,\n  reason: ai.reason || 'Classified by AI',\n  recommendedDepartment: ai.recommended_department || 'General Hostel Administration',\n  suggestedAction: ai.suggested_action || 'Inspect reported issue',\n  slaHours,\n  slaDeadline\n}}];"
+      },
+      "id": "node-parse-sla",
+      "name": "Parse AI JSON & Calculate SLA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT s.id AS staff_id, u.full_name AS staff_name, u.email AS staff_email, s.department, s.telegram_chat_id\nFROM staff s\nJOIN users u ON u.id = s.user_id\nWHERE s.is_available = TRUE\n  AND (LOWER(s.specialty) = LOWER($1) OR LOWER(s.department) = LOWER($2))\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [$json.category, $json.recommendedDepartment] }}"
+        }
+      },
+      "id": "node-find-staff",
+      "name": "Find Responsible Staff",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1320, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-hostel",
+          "name": "Hostel PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE complaints\nSET category_id = (SELECT id FROM complaint_categories WHERE LOWER(name) = LOWER($2) LIMIT 1),\n    ai_category = $2,\n    ai_reason = $3,\n    suggested_action = $4,\n    priority = $5::complaint_priority,\n    status = CASE WHEN $6::uuid IS NOT NULL THEN 'ASSIGNED'::complaint_status ELSE 'SUBMITTED'::complaint_status END,\n    assigned_to = $6::uuid,\n    sla_deadline = $7::timestamptz,\n    updated_at = NOW()\nWHERE id = $1::uuid\nRETURNING id, complaint_number, priority, status, sla_deadline;",
+        "options": {
+          "queryReplacement": "={{ [$('Parse AI JSON & Calculate SLA').first().json.complaintId, $('Parse AI JSON & Calculate SLA').first().json.category, $('Parse AI JSON & Calculate SLA').first().json.reason, $('Parse AI JSON & Calculate SLA').first().json.suggestedAction, $('Parse AI JSON & Calculate SLA').first().json.priority, $json.staff_id || null, $('Parse AI JSON & Calculate SLA').first().json.slaDeadline] }}"
+        }
+      },
+      "id": "node-update-complaint",
+      "name": "Update & Assign Complaint",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1540, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-hostel",
+          "name": "Hostel PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.APP_URL || 'http://app:3000' }}/api/automation/dispatch",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'COMPLAINT_ASSIGNED', complaintNumber: $('Parse AI JSON & Calculate SLA').first().json.complaintNumber, title: $('Validate Complaint').first().json.title, category: $('Parse AI JSON & Calculate SLA').first().json.category, priority: $('Parse AI JSON & Calculate SLA').first().json.priority, hostelBlock: $('Validate Complaint').first().json.hostelBlock, roomNumber: $('Validate Complaint').first().json.roomNumber, assignedStaffName: $('Find Responsible Staff').first().json.staff_name || 'Warden Escalation', assignedDepartment: $('Parse AI JSON & Calculate SLA').first().json.recommendedDepartment, slaHours: $('Parse AI JSON & Calculate SLA').first().json.slaHours, studentEmail: $('Validate Complaint').first().json.studentEmail }) }}"
+      },
+      "id": "node-notify",
+      "name": "Send Student & Staff Notifications",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1760, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, complaintNumber: $('Parse AI JSON & Calculate SLA').first().json.complaintNumber, priority: $('Parse AI JSON & Calculate SLA').first().json.priority, category: $('Parse AI JSON & Calculate SLA').first().json.category, slaHours: $('Parse AI JSON & Calculate SLA').first().json.slaHours }) }}"
+      },
+      "id": "node-respond",
+      "name": "Return Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1980, 300]
+    }
+  ],
+  "connections": {
+    "Complaint Webhook": { "main": [[{ "node": "Validate Complaint", "type": "main", "index": 0 }]] },
+    "Validate Complaint": { "main": [[{ "node": "Store Complaint & Generate ID", "type": "main", "index": 0 }]] },
+    "Store Complaint & Generate ID": { "main": [[{ "node": "AI Classification (Gemini)", "type": "main", "index": 0 }]] },
+    "AI Classification (Gemini)": { "main": [[{ "node": "Parse AI JSON & Calculate SLA", "type": "main", "index": 0 }]] },
+    "Parse AI JSON & Calculate SLA": { "main": [[{ "node": "Find Responsible Staff", "type": "main", "index": 0 }]] },
+    "Find Responsible Staff": { "main": [[{ "node": "Update & Assign Complaint", "type": "main", "index": 0 }]] },
+    "Update & Assign Complaint": { "main": [[{ "node": "Send Student & Staff Notifications", "type": "main", "index": 0 }]] },
+    "Send Student & Staff Notifications": { "main": [[{ "node": "Return Webhook Response", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}

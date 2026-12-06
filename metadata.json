@@ -1,0 +1,6 @@
+{
+  "name": "Smart Hostel Complaint Automation System",
+  "description": "Centralized college hostel complaint management platform with AI classification, n8n workflow automation, SLA monitoring, role-based dashboards, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

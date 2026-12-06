@@ -1,0 +1,51 @@
+{
+  "name": "Hostel SLA Overdue Monitor & Escalation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 15 }]
+        }
+      },
+      "id": "sla-cron",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE complaints\nSET is_overdue = TRUE, updated_at = NOW()\nWHERE status NOT IN ('RESOLVED', 'STUDENT_CONFIRMATION', 'CLOSED')\n  AND sla_deadline < NOW()\n  AND is_overdue = FALSE\nRETURNING id, complaint_number, title, hostel_block, room_number, priority, sla_deadline;"
+      },
+      "id": "sla-check-db",
+      "name": "Mark Overdue Complaints",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [480, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-hostel",
+          "name": "Hostel PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ 'OVERDUE SLA ESCALATION\\n\\nComplaint ID: ' + $json.complaint_number + '\\nIssue: ' + $json.title + '\\nLocation: ' + $json.hostel_block + ' / Room ' + $json.room_number + '\\nPriority: ' + $json.priority + '\\nDeadline Passed: ' + $json.sla_deadline + '\\n\\nEscalated to Staff, Admin, and Chief Warden.' }}"
+      },
+      "id": "sla-telegram",
+      "name": "Escalate via Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": { "main": [[{ "node": "Mark Overdue Complaints", "type": "main", "index": 0 }]] },
+    "Mark Overdue Complaints": { "main": [[{ "node": "Escalate via Telegram", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" }
+}
